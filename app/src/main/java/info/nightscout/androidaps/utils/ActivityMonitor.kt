@@ -2,78 +2,117 @@ package info.nightscout.androidaps.utils
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
+import android.graphics.Typeface
 import android.os.Bundle
-import android.text.Spanned
-import info.nightscout.androidaps.MainApp
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.TableLayout
+import android.widget.TableRow
+import android.widget.TextView
 import info.nightscout.androidaps.R
-import info.nightscout.androidaps.logging.L
-import org.slf4j.LoggerFactory
+import info.nightscout.androidaps.interfaces.ResourceHelper
+import info.nightscout.shared.SafeParse
+import info.nightscout.shared.logging.AAPSLogger
+import info.nightscout.shared.logging.LTag
+import info.nightscout.shared.sharedPreferences.SP
+import javax.inject.Inject
+import javax.inject.Singleton
 
-object ActivityMonitor : Application.ActivityLifecycleCallbacks {
-    private val log = LoggerFactory.getLogger(L.CORE)
-    override fun onActivityPaused(activity: Activity?) {
-        val name = activity?.javaClass?.simpleName ?: return
-        val resumed = SP.getLong("Monitor_" + name + "_" + "resumed", 0)
+@Singleton
+class ActivityMonitor @Inject constructor(
+    private var aapsLogger: AAPSLogger,
+    private val rh: ResourceHelper,
+    private val sp: SP,
+    private val dateUtil: DateUtil
+) : Application.ActivityLifecycleCallbacks {
+
+    override fun onActivityPaused(activity: Activity) {
+        val name = activity.javaClass.simpleName
+        val resumed = sp.getLong("Monitor_" + name + "_" + "resumed", 0)
         if (resumed == 0L) {
-            log.debug("onActivityPaused: $name resumed == 0")
+            aapsLogger.debug(LTag.UI, "onActivityPaused: $name resumed == 0")
             return
         }
-        val elapsed = DateUtil.now() - resumed
-        val total = SP.getLong("Monitor_" + name + "_total", 0)
+        val elapsed = dateUtil.now() - resumed
+        val total = sp.getLong("Monitor_" + name + "_total", 0)
         if (total == 0L) {
-            SP.putLong("Monitor_" + name + "_start", DateUtil.now())
+            sp.putLong("Monitor_" + name + "_start", dateUtil.now())
         }
-        SP.putLong("Monitor_" + name + "_total", total + elapsed)
-        log.debug("onActivityPaused: $name elapsed=$elapsed total=${total + elapsed}")
+        sp.putLong("Monitor_" + name + "_total", total + elapsed)
+        aapsLogger.debug(LTag.UI, "onActivityPaused: $name elapsed=$elapsed total=${total + elapsed}")
     }
 
-    override fun onActivityResumed(activity: Activity?) {
-        val name = activity?.javaClass?.simpleName ?: return
-        log.debug("onActivityResumed: $name")
-        SP.putLong("Monitor_" + name + "_" + "resumed", DateUtil.now())
+    override fun onActivityResumed(activity: Activity) {
+        val name = activity.javaClass.simpleName
+        aapsLogger.debug(LTag.UI, "onActivityResumed: $name")
+        sp.putLong("Monitor_" + name + "_" + "resumed", dateUtil.now())
     }
 
-    override fun onActivityStarted(activity: Activity?) {
+    override fun onActivityStarted(activity: Activity) {
     }
 
-    override fun onActivityDestroyed(activity: Activity?) {
+    override fun onActivityDestroyed(activity: Activity) {
     }
 
-    override fun onActivitySaveInstanceState(activity: Activity?, outState: Bundle?) {
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {
     }
 
-    override fun onActivityStopped(activity: Activity?) {
+    override fun onActivityStopped(activity: Activity) {
     }
 
-    override fun onActivityCreated(activity: Activity?, savedInstanceState: Bundle?) {
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
     }
 
-    fun toText(): String {
-        val keys: Map<String, *> = SP.getAll()
-        var result = ""
-        for ((key, value) in keys)
-            if (key.startsWith("Monitor") && key.endsWith("total")) {
-                val v = if (value is Long) value else SafeParse.stringToLong(value as String)
-                val activity = key.split("_")[1].replace("Activity", "")
-                val duration = DateUtil.niceTimeScalar(v as Long)
-                val start = SP.getLong(key.replace("total", "start"), 0)
-                val days = T.msecs(DateUtil.now() - start).days()
-                result += "<b><span style=\"color:yellow\">$activity:</span></b> <b>$duration</b> in <b>$days</b> days<br>"
-            }
-        return result
-    }
+    fun stats(context: Context): TableLayout =
+        TableLayout(context).also { layout ->
+            layout.layoutParams = TableLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layout.addView(
+                TextView(context).apply {
+                    text = rh.gs(R.string.activitymonitor)
+                    setTypeface(typeface, Typeface.BOLD)
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setTextAppearance(android.R.style.TextAppearance_Material_Medium)
+                })
+            layout.addView(
+                TableRow(context).also { row ->
+                    val lp = TableRow.LayoutParams(TableRow.LayoutParams.WRAP_CONTENT, TableRow.LayoutParams.WRAP_CONTENT).apply { weight = 1f }
+                    row.layoutParams = TableRow.LayoutParams(TableRow.LayoutParams.MATCH_PARENT, TableRow.LayoutParams.WRAP_CONTENT)
+                    row.gravity = Gravity.CENTER_HORIZONTAL
+                    row.addView(TextView(context).apply { layoutParams = lp.apply { column = 0 }; text = rh.gs(R.string.activity) })
+                    row.addView(TextView(context).apply { layoutParams = lp.apply { column = 1 }; text = rh.gs(R.string.duration) })
+                    row.addView(TextView(context).apply { layoutParams = lp.apply { column = 2 } })
+                }
+            )
 
-    fun stats(): Spanned {
-        return HtmlHelper.fromHtml("<br><b>" + MainApp.gs(R.string.activitymonitor) + ":</b><br>" + toText())
-    }
+            val keys: Map<String, *> = sp.getAll()
+            for ((key, value) in keys)
+                if (key.startsWith("Monitor") && key.endsWith("total")) {
+                    val v = if (value is Long) value else SafeParse.stringToLong(value as String)
+                    val activity = key.split("_")[1].replace("Activity", "")
+                    val duration = dateUtil.niceTimeScalar(v, rh)
+                    val start = sp.getLong(key.replace("total", "start"), 0)
+                    val days = T.msecs(dateUtil.now() - start).days()
+                    layout.addView(
+                        TableRow(context).also { row ->
+                            val lp = TableRow.LayoutParams(TableRow.LayoutParams.WRAP_CONTENT, TableRow.LayoutParams.WRAP_CONTENT).apply { weight = 1f }
+                            row.layoutParams = TableRow.LayoutParams(TableRow.LayoutParams.MATCH_PARENT, TableRow.LayoutParams.WRAP_CONTENT)
+                            row.gravity = Gravity.CENTER_HORIZONTAL
+                            row.addView(TextView(context).apply { layoutParams = lp.apply { column = 0 }; text = activity })
+                            row.addView(TextView(context).apply { layoutParams = lp.apply { column = 1 }; text = duration })
+                            row.addView(TextView(context).apply { layoutParams = lp.apply { column = 2 }; text = rh.gs(R.string.in_days, days.toDouble()) })
+                        }
+                    )
+                }
+        }
 
     fun reset() {
-        val keys: Map<String, *> = SP.getAll()
+        val keys: Map<String, *> = sp.getAll()
         for ((key, _) in keys)
             if (key.startsWith("Monitor") && key.endsWith("total")) {
-                SP.remove(key)
-                SP.remove(key.replace("total", "start"))
-                SP.remove(key.replace("total", "resumed"))
+                sp.remove(key)
+                sp.remove(key.replace("total", "start"))
+                sp.remove(key.replace("total", "resumed"))
             }
     }
 }

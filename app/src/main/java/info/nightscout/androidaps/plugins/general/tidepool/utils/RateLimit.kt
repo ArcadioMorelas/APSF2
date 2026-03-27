@@ -1,30 +1,33 @@
 package info.nightscout.androidaps.plugins.general.tidepool.utils
 
-import info.nightscout.androidaps.logging.L
+import info.nightscout.shared.logging.AAPSLogger
+import info.nightscout.shared.logging.LTag
 import info.nightscout.androidaps.utils.DateUtil
 import info.nightscout.androidaps.utils.T
-import org.slf4j.LoggerFactory
 import java.util.*
+import javax.inject.Inject
+import javax.inject.Singleton
 
-object RateLimit {
+@Singleton
+class RateLimit @Inject constructor(
+    private val aapsLogger: AAPSLogger,
+    private val dateUtil: DateUtil
+) {
 
     private val rateLimits = HashMap<String, Long>()
-
-    private val log = LoggerFactory.getLogger(L.TIDEPOOL)
 
     // return true if below rate limit
     @Synchronized
     fun rateLimit(name: String, seconds: Int): Boolean {
         // check if over limit
         rateLimits[name]?.let {
-            if (DateUtil.now() - it < T.secs(seconds.toLong()).msecs()) {
-                if (L.isEnabled(L.TIDEPOOL))
-                    log.debug("$name rate limited: $seconds seconds")
+            if (dateUtil.now() - it < T.secs(seconds.toLong()).msecs()) {
+                aapsLogger.debug(LTag.TIDEPOOL, "$name rate limited: $seconds seconds")
                 return false
             }
         }
         // not over limit
-        rateLimits[name] = DateUtil.now()
+        rateLimits[name] = dateUtil.now()
         return true
     }
 }
